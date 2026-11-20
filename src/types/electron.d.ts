@@ -122,7 +122,7 @@ interface ElectronApi {
   publishArticle: (articleData: ArticleSummary) => Promise<IpcResult>;
   onPublishStatus: (callback: (status: string) => void) => void;
   removePublishStatusListener: () => void;
-  generateSunoSong: (articleData: ArticleSummary, stylePrompt: string) => Promise<IpcResult>;
+  generateSunoSong: (articleData: ArticleSummary) => Promise<IpcResult>;
   onSunoStatus: (callback: (status: string) => void) => void;
   removeSunoStatusListener: () => void;
   prepareTiktokUpload: (data: TiktokUploadPayload) => Promise<IpcResult>;

@@ -171,8 +171,7 @@ export default function ArticleSummarizer({ onResultChange, onSunoGenerated, ini
     setSunoStatus('Preparing...');
 
     try {
-      const prompts = await electron.getPrompts();
-      const response = await electron.generateSunoSong(result, prompts.sunoStyle);
+      const response = await electron.generateSunoSong(result);
       if (response.success) {
         const outputPath = response.outputPath ? `\n저장 위치: ${response.outputPath}` : '';
         setSunoStatus(`${response.message || 'Song generation completed.'}${outputPath}`);
@@ -370,7 +369,7 @@ export default function ArticleSummarizer({ onResultChange, onSunoGenerated, ini
                     <span>{sunoStatus || 'Generating Suno song...'}</span>
                   </>
                 ) : (
-                  <span>Suno AI &#45432;&#47000; &#49373;&#49457;&#54616;&#44592;</span>
+                  <span>Suno AI 커버곡 생성하기</span>
                 )}
               </button>
               {sunoStatus && !isGeneratingSuno && !error && (

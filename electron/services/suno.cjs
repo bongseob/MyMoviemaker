@@ -1,10 +1,14 @@
 const path = require('path');
 const { getErrorMessage } = require('../lib/errors.cjs');
 const { getOutputDir } = require('../lib/paths.cjs');
-const { assertArticleData, assertText } = require('../lib/validation.cjs');
+const { assertArticleData } = require('../lib/validation.cjs');
 
 // Suno AI Song Generation
 let sunoBrowserContext = null;
+
+const SUNO_COVER_WORKSPACE = '커버곡';
+const SUNO_COVER_TITLE = '뉴스래퍼커버곡';
+const SUNO_DESTINATION = /^(My Workspace|내 Workspace)$/;
 
 async function firstVisible(page, locator, timeout = 30000) {
     const deadline = Date.now() + timeout;
@@ -461,7 +465,7 @@ async function dismissSunoBlockingDialog(page) {
     throw new Error('Suno 안내 창이 생성 버튼을 가리고 있습니다. 열린 Suno 창에서 안내 내용을 확인하고 닫은 뒤 다시 시도해 주세요.');
 }
 
-async function clickSunoCreateButton(page) {
+async function clickSunoCreateButton(page, beforeClick) {
     const selectors = [
         'button[aria-label="Create song"]',
         'button[aria-label*="Create song" i]',
@@ -492,7 +496,131 @@ async function clickSunoCreateButton(page) {
         return !element.disabled && element.getAttribute('aria-disabled') !== 'true';
     }, buttonHandle, { timeout: 10000 });
     await dismissSunoBlockingDialog(page);
+    if (beforeClick) await beforeClick();
     await createButton.click({ timeout: 10000 });
+}
+
+function sunoSaveWorkspaceButton(page) {
+    return page.getByText('Save to...', { exact: true })
+        .locator('..').locator('button[aria-haspopup="dialog"]');
+}
+
+async function assertSunoWorkspace(page, name, timeout = 15000) {
+    // The library heading and the creation form's destination are separate controls.
+    const heading = page.locator('div.line-clamp-1').filter({ hasText: name });
+    await heading.waitFor({ state: 'visible', timeout });
+    const destination = sunoSaveWorkspaceButton(page).filter({ hasText: name });
+    await destination.waitFor({ state: 'visible', timeout });
+}
+
+async function selectSunoWorkspace(page, name, timeout = 15000) {
+    await page.getByRole('button', { name: 'Workspaces', exact: true }).click({ timeout });
+    // Match the directory card, never the same-named Save-to button in the form.
+    const card = page.locator('[role="button"]')
+        .filter({ has: page.getByText(name, { exact: true }) });
+    try {
+        await card.waitFor({ state: 'visible', timeout });
+        await card.getByText(name, { exact: true }).click({ timeout });
+        const exactName = typeof name === 'string'
+            ? new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
+            : name;
+        await assertSunoWorkspace(page, exactName, timeout);
+    } catch (error) {
+        throw new Error(`Suno Workspace 선택 또는 저장 위치 확인 실패 (${name}): ${getErrorMessage(error)}`);
+    }
+}
+
+async function assertSunoCoverSource(page, source, timeout = 15000) {
+    await page.getByRole('button', { name: 'Change condition type from Cover', exact: true })
+        .waitFor({ state: 'visible', timeout });
+    // The image belongs to the attached audio, not a similarly named song in the library.
+    const artwork = page.getByAltText(`Cover art for ${SUNO_COVER_TITLE}`, { exact: true });
+    await artwork.waitFor({ state: 'visible', timeout });
+    const imageUrl = await artwork.getAttribute('src');
+    if (!imageUrl || !imageUrl.includes(source.id)) {
+        throw new Error('Suno 커버 원곡이 뉴스래퍼커버곡과 일치하지 않습니다. 생성을 중단합니다.');
+    }
+}
+
+async function attachSunoCoverSource(page, event, timeout = 15000) {
+    event.sender.send('suno-status', '커버곡 Workspace에서 뉴스래퍼커버곡을 찾습니다.');
+    await selectSunoWorkspace(page, SUNO_COVER_WORKSPACE, timeout);
+
+    const source = page.locator('[draggable="true"]').filter({
+        has: page.getByRole('link', { name: SUNO_COVER_TITLE, exact: true })
+    });
+    try {
+        // Ambiguous duplicate titles must fail rather than silently picking another recording.
+        await source.waitFor({ state: 'visible', timeout });
+    } catch (_error) {
+        throw new Error('커버곡 Workspace에서 뉴스래퍼커버곡을 하나로 특정하지 못했습니다. 곡 제목과 중복 여부를 확인해주세요.');
+    }
+    const href = await source.getByRole('link', { name: SUNO_COVER_TITLE, exact: true }).getAttribute('href');
+    const id = href?.match(/\/(?:song|clip)\/([^/?#]+)/i)?.[1];
+    if (!id) throw new Error('뉴스래퍼커버곡의 곡 ID를 확인하지 못했습니다.');
+
+    const clearAudio = page.getByRole('button', { name: 'Clear audio condition', exact: true });
+    if (await clearAudio.isVisible()) await clearAudio.click({ timeout });
+
+    event.sender.send('suno-status', '뉴스래퍼커버곡을 생성 패널에 드래그하여 Cover로 등록합니다.');
+    // Suno reveals its Remix drop zone only after a real mouse drag has started.
+    await source.hover({ timeout });
+    try {
+        await page.mouse.down();
+        const box = await source.boundingBox();
+        if (!box) throw new Error('커버 원곡의 드래그 위치를 확인하지 못했습니다.');
+        await page.mouse.move(box.x + box.width / 2 - 30, box.y + box.height / 2, { steps: 10 });
+        const target = await firstVisible(page, page.getByText('Drop here to remix', { exact: true }), timeout);
+        const dropBox = await target.boundingBox();
+        if (!dropBox) throw new Error('Suno 커버 등록 영역을 확인하지 못했습니다.');
+        await page.mouse.move(dropBox.x + dropBox.width / 2, dropBox.y + dropBox.height / 2, { steps: 20 });
+    } finally {
+        await page.mouse.up();
+    }
+
+    const identity = { id };
+    await assertSunoCoverSource(page, identity, timeout);
+    const styleInput = await firstVisible(page, sunoStyleInputs(page), timeout);
+    await page.waitForFunction(element => Boolean(element.value?.trim()), await styleInput.elementHandle(), { timeout });
+    return { id, style: await styleInput.inputValue() };
+}
+
+async function readSunoInput(locator) {
+    return locator.evaluate(element => 'value' in element ? element.value : element.innerText);
+}
+
+async function assertSunoCoverReady(page, source, lyrics, title, timeout = 15000) {
+    await assertSunoWorkspace(page, SUNO_DESTINATION, timeout);
+    await assertSunoCoverSource(page, source, timeout);
+    const lyricsInput = await firstVisible(page, sunoLyricsInputs(page), timeout);
+    const styleInput = await firstVisible(page, sunoStyleInputs(page), timeout);
+    if ((await readSunoInput(lyricsInput)).replace(/\r\n/g, '\n').trim() !== lyrics.replace(/\r\n/g, '\n').trim()) {
+        throw new Error('Workspace 전환 후 가사가 요청한 요약문과 다릅니다. 생성을 중단합니다.');
+    }
+    if (await readSunoInput(styleInput) !== source.style) {
+        throw new Error('Workspace 전환 후 원곡 스타일이 변경되었습니다. 생성을 중단합니다.');
+    }
+    if (title) {
+        const titleInput = await firstVisible(page, sunoTitleInputs(page), timeout);
+        if (await readSunoInput(titleInput) !== title) {
+            throw new Error('Workspace 전환 후 새 곡 제목이 유지되지 않았습니다. 생성을 중단합니다.');
+        }
+    }
+}
+
+async function prepareSunoCover(page, event, articleData, timeout = 15000) {
+    const source = await attachSunoCoverSource(page, event, timeout);
+    await ensureSunoWriteLyricsMode(page, event);
+    event.sender.send('suno-status', '원곡 스타일을 유지하고 새 곡의 가사와 제목을 입력합니다.');
+    await replaceInputText(page, await firstVisible(page, sunoLyricsInputs(page), timeout), articleData.summary);
+    await replaceInputText(page, await firstVisible(page, sunoTitleInputs(page), timeout), articleData.title);
+    // Blur the editor so React/Lexical commits the edited lyrics before changing workspace.
+    await page.keyboard.press('Tab');
+
+    event.sender.send('suno-status', '내 Workspace로 전환하여 새 곡 저장 위치를 확인합니다.');
+    await selectSunoWorkspace(page, SUNO_DESTINATION, timeout);
+    await assertSunoCoverReady(page, source, articleData.summary, articleData.title, timeout);
+    return source;
 }
 
 async function getSunoTrackIdentity(menuButton) {
@@ -602,9 +730,6 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
         const stealth = require('puppeteer-extra-plugin-stealth')();
         chromium.use(stealth);
         const articleData = assertArticleData(payload?.articleData || payload);
-        const stylePrompt = payload?.articleData
-            ? assertText(payload.stylePrompt, 'Suno style prompt', 1000)
-            : '아주 빠른 한국의 랩';
         
         const userDataDir = path.join(app.getPath('userData'), 'suno-playwright-session');
         const sunoDir = getOutputDir(app, isDev, 'suno');
@@ -674,45 +799,8 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
             // Activate Advanced Mode (formerly Custom Mode)    
             // User said: "Custom Mode" (직접 가사 입력 모드) 활성화    
             await ensureSunoAdvancedMode(page, event);
-            await ensureSunoWriteLyricsMode(page, event);
-        
-            event.sender.send('suno-status', '가사와 스타일, 제목을 입력합니다...');    
-                
-            // 0. Close Cookie Banner if exists    
-            await closeSunoCookieBanner(page);
-        
-            // 1. Fill Lyrics (summary) - Use insertText to preserve newlines perfectly    
-            const summaryText = articleData.summary || '';
-            const lyricsInput = await firstVisible(page, sunoLyricsInputs(page));
-            await replaceInputText(page, lyricsInput, summaryText);
+            const coverSource = await prepareSunoCover(page, event, articleData);
     
-            // 2. Fill Style
-            const styleInput = await firstVisible(page, sunoStyleInputs(page));
-            await replaceInputText(page, styleInput, stylePrompt);
-    
-            /*
-            const lyricsInput = await firstVisible(page, page.locator('[data-testid*="lyrics-wrapper" i] textarea, [data-testid="lyrics-input-textarea"], textarea[placeholder*="lyrics" i], textarea[placeholder*="가사" i]'));
-            await lyricsInput.scrollIntoViewIfNeeded();
-            await lyricsInput.focus();
-            await page.keyboard.insertText(summaryText);
-            
-            // 2. Fill Style
-            const styleInput = await firstVisible(page, page.locator('[data-testid*="styles-wrapper" i] textarea, [data-testid="tag-input-textarea"], [placeholder="Style of Music" i], [placeholder="음악 스타일" i], textarea[placeholder*="인트로" i], textarea[aria-label*="Style" i], textarea[aria-label*="스타일" i]'));
-            await styleInput.scrollIntoViewIfNeeded();
-            await styleInput.fill('아주 빠른 한국의 랩');
-    
-            */
-            // 3. Fill Title
-            const titleInputs = sunoTitleInputs(page);
-            if (articleData.title && await titleInputs.count() > 0) {
-                try {
-                    const titleInput = await firstVisible(page, titleInputs, 5000);
-                    await titleInput.scrollIntoViewIfNeeded();
-                    await titleInput.fill(articleData.title);
-                } catch (err) {
-                    console.log('Title fill error, skipping...', err.message);
-                }
-            }    
         
             event.sender.send('suno-status', '노래 생성을 시작합니다! (약 2분 소요)');
 
@@ -721,7 +809,9 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
             const existingTrackIds = await snapshotSunoTrackIds(page);
                 
             // Click Create button    
-            await clickSunoCreateButton(page);
+            await clickSunoCreateButton(page, () => assertSunoCoverReady(
+                page, coverSource, articleData.summary, articleData.title
+            ));
         
             // Wait for generation and download    
             // We look for the newly created track. Usually it's at the top of the list.    
@@ -815,6 +905,10 @@ module.exports = {
         ensureSunoAdvancedMode,
         ensureSunoWriteLyricsMode,
         replaceInputText,
+        selectSunoWorkspace,
+        attachSunoCoverSource,
+        assertSunoCoverReady,
+        prepareSunoCover,
         dismissSunoBlockingDialog,
         clickSunoCreateButton,
         snapshotSunoTrackIds,

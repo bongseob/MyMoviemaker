@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('electron', {
         ipcRenderer.removeAllListeners('publish-status');
     },
     // Suno AI API
-    generateSunoSong: (articleData, stylePrompt) => ipcRenderer.invoke('generate-suno-song', { articleData, stylePrompt }),
+    generateSunoSong: (articleData) => ipcRenderer.invoke('generate-suno-song', { articleData }),
     onSunoStatus: (callback) => {
         ipcRenderer.on('suno-status', (_event, status) => callback(status));
     },
