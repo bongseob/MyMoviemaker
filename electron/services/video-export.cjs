@@ -101,7 +101,11 @@ function registerVideoExportIpc({ ipcMain, app, isDev }) {
                 // 1. Prepare and standardize each image input    
                 const activeSlides = [];    
                 let filters = [];    
-                const resolutionStr = resolution.replace('x', ':');    
+                const [outputWidth, outputHeight] = resolution.split('x').map(Number);
+                // Calculate the moving crop at twice the output resolution. Full
+                // chroma resolution avoids extra crop rounding on subsampled input.
+                const workingResolution = `${outputWidth * 2}:${outputHeight * 2}`;
+
         
                 let currentTime = 0;    
                 let loopIndex = 0;    
@@ -124,20 +128,20 @@ function registerVideoExportIpc({ ipcMain, app, isDev }) {
                             ]);    
                             activeSlides.push(slide);    
         
-                            const dFrames = Math.floor(slideDuration * 25);
+                            const dFrames = Math.max(1, Math.round(slideDuration * 25));
+                            const zoomProgress = `on/${Math.max(1, dFrames - 1)}`;
+                            const zoomRange = Math.min(0.5, Math.max(0, dFrames - 1) * 0.0015);
                             let zoompanFilter = '';
                             if (loopIndex % 2 === 0) {
-                                // Zoom in: starts at 1, increases by 0.0015
-                                zoompanFilter = `zoompan=z='min(zoom+0.0015,1.5)':d=${dFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${resolution}:fps=25`;
+                                zoompanFilter = `zoompan=z='1+${zoomRange}*(${zoomProgress})':d=${dFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${resolution}:fps=25`;
                             } else {
-                                // Zoom out: starts at 1.5, decreases by 0.0015
-                                zoompanFilter = `zoompan=z='if(eq(on,1),1.5,max(1,zoom-0.0015))':d=${dFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${resolution}:fps=25`;
+                                // Frame zero must already have the starting zoom.
+                                zoompanFilter = `zoompan=z='1.5-${zoomRange}*(${zoomProgress})':d=${dFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${resolution}:fps=25`;
                             }
                             
-                            const fadeFilter = `fade=t=in:st=0:d=0.5,fade=t=out:st=${Math.max(0, slideDuration - 0.5)}:d=0.5`;
-
-                            // Standardize each input with explicit fps and apply Ken Burns + fade    
-                            filters.push(`[${activeSlides.length - 1}:v]scale=${resolutionStr}:force_original_aspect_ratio=decrease,pad=${resolutionStr}:(ow-iw)/2:(oh-ih)/2,${zoompanFilter},setsar=1,${fadeFilter}[v${activeSlides.length - 1}]`);    
+                            // Keep every scene visible from its first frame: black
+                            // fades also became default covers on social uploads.
+                            filters.push(`[${activeSlides.length - 1}:v]format=yuv444p,scale=${workingResolution}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${workingResolution}:(ow-iw)/2:(oh-ih)/2,${zoompanFilter},setsar=1,setpts=PTS-STARTPTS[v${activeSlides.length - 1}]`);
 currentTime += slideDuration;    
                         } else {    
                             break;    

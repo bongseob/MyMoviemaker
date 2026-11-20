@@ -1,4 +1,5 @@
 const path = require('path');
+const { launchManagedBrowser } = require('../lib/shutdown.cjs');
 const { getErrorMessage } = require('../lib/errors.cjs');
 const { VIDEO_EXTENSIONS, assertExistingFile, optionalText } = require('../lib/validation.cjs');
 
@@ -220,12 +221,12 @@ function registerTiktokIpc({ ipcMain, app }) {
 
             if (!tiktokBrowserContext) {
                 event.sender.send('tiktok-status', 'TikTok 브라우저를 엽니다. 첫 실행이면 로그인 상태를 저장합니다.');
-                tiktokBrowserContext = await chromium.launchPersistentContext(userDataDir, {
+                tiktokBrowserContext = await launchManagedBrowser(() => chromium.launchPersistentContext(userDataDir, {
                     headless: false,
                     viewport: { width: 1366, height: 900 },
                     acceptDownloads: true,
                     args: ['--disable-blink-features=AutomationControlled']
-                });
+                }));
                 context = tiktokBrowserContext;
             }
 

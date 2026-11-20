@@ -4,6 +4,24 @@ const { installProcessSafety } = require('./lib/process-safety.cjs');
 const { writeAppLog } = require('./lib/logger.cjs');
 const { createWindow } = require('./window.cjs');
 const { registerIpcHandlers } = require('./ipc/index.cjs');
+const { closeManagedBrowsers } = require('./lib/shutdown.cjs');
+
+let quitting = false;
+let cleanupComplete = false;
+
+app.on('before-quit', (event) => {
+    if (cleanupComplete) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    writeAppLog(app, 'closing automation browsers');
+    const timeout = setTimeout(() => app.exit(0), 10000);
+    closeManagedBrowsers().finally(() => {
+        clearTimeout(timeout);
+        cleanupComplete = true;
+        app.quit();
+    });
+});
 
 app.disableHardwareAcceleration();
 installProcessSafety(app);
@@ -20,10 +38,10 @@ app.whenReady().then(() => {
     writeAppLog(app, 'ipc registered');
 
     app.on('activate', function () {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow({ app, isDev });
+        if (!quitting && BrowserWindow.getAllWindows().length === 0) createWindow({ app, isDev });
     });
 });
 
 app.on('window-all-closed', function () {
-    if (process.platform !== 'darwin') app.quit();
+    app.quit();
 });

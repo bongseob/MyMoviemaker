@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { launchManagedBrowser } = require('../lib/shutdown.cjs');
 const { OpenAI } = require('openai');
 const { chromium } = require('playwright');
 const { getErrorMessage } = require('../lib/errors.cjs');
@@ -277,7 +278,7 @@ function registerArticleIpc({ ipcMain, dialog, app, isDev }) {
             }
 
             event.sender.send('publish-status', '브라우저를 열고 있습니다...');
-            const browser = await chromium.launch({ headless: false }); // 과정을 보여주기 위해 창을 띄움
+            const browser = await launchManagedBrowser(() => chromium.launch({ headless: false }));
             const context = await browser.newContext();
             const page = await context.newPage();
 

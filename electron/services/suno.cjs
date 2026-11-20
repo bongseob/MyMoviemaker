@@ -1,4 +1,5 @@
 const path = require('path');
+const { launchManagedBrowser } = require('../lib/shutdown.cjs');
 const { getErrorMessage } = require('../lib/errors.cjs');
 const { getOutputDir } = require('../lib/paths.cjs');
 const { assertArticleData } = require('../lib/validation.cjs');
@@ -774,12 +775,12 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
                 event.sender.send('suno-status', '브라우저를 엽니다... (필요시 로그인해주세요)');    
                     
                 // Launch persistent context to keep the session alive across runs    
-                sunoBrowserContext = await chromium.launchPersistentContext(userDataDir, {
+                sunoBrowserContext = await launchManagedBrowser(() => chromium.launchPersistentContext(userDataDir, {
                     headless: false,
                     acceptDownloads: true,
                     downloadsPath: sunoDir,
                     viewport: { width: 1280, height: 800 }
-                });
+                }));
             }    
         
             const context = sunoBrowserContext;    

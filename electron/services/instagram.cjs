@@ -1,4 +1,5 @@
 const path = require('path');
+const { launchManagedBrowser } = require('../lib/shutdown.cjs');
 const { getErrorMessage } = require('../lib/errors.cjs');
 const { VIDEO_EXTENSIONS, assertExistingFile, optionalText } = require('../lib/validation.cjs');
 
@@ -295,12 +296,12 @@ function registerInstagramIpc({ ipcMain, app }) {
 
             if (!instagramBrowserContext) {
                 event.sender.send('instagram-status', 'Instagram 브라우저를 엽니다. 첫 실행이면 로그인 상태를 저장합니다.');
-                instagramBrowserContext = await chromium.launchPersistentContext(userDataDir, {
+                instagramBrowserContext = await launchManagedBrowser(() => chromium.launchPersistentContext(userDataDir, {
                     headless: false,
                     viewport: { width: 1366, height: 900 },
                     acceptDownloads: true,
                     args: ['--disable-blink-features=AutomationControlled']
-                });
+                }));
                 context = instagramBrowserContext;
             }
 
