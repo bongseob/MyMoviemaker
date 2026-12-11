@@ -5,25 +5,24 @@ const { __test: suno } = require('../electron/services/suno.cjs');
 const article = { title: '새 기사 제목', summary: '새 기사 첫째 줄입니다.\n둘째 줄도 유지합니다.' };
 const event = { sender: { send() {} } };
 
-// Reproduce the inspected Suno controls, including the drag-only Remix target
-// and the separate library heading and Save-to destination.
+// Reproduce the Suno collection filter and the drag-only Remix target.
 function fixture(options = {}) {
     return `
-        <button onclick="document.querySelector('#directory').hidden=false">Workspaces</button>
+        <button onclick="window.steps.push('my-songs'); document.querySelector('#directory').hidden=false">내 곡</button>
         <div id="directory" hidden>
-            <div role="button" onclick="workspace('커버곡')"><span>커버곡</span><span>1 song</span></div>
-            <div role="button" onclick="workspace('My Workspace')"><span>My Workspace</span><span>3 songs</span></div>
+            <button onclick="filterSongs(true)"><span>커버곡</span></button>
         </div>
-        <div><span>Save to...</span><button aria-haspopup="dialog" id="save">My Workspace</button></div>
-        <div class="line-clamp-1" id="heading">My Workspace</div>
+        <div hidden><button><span>커버곡</span></button></div>
+        <button id="all-songs" onclick="filterSongs(false)" hidden>모든 곡 보기</button>
         <div id="rows" style="position:absolute;left:700px;top:300px;width:400px"></div>
         <div id="drop" hidden style="position:absolute;left:100px;top:150px;width:200px;height:80px"
              ondragover="event.preventDefault()" ondrop="attach(event)">Drop here to remix</div>
         <div id="audio"></div>
         <textarea aria-label="Lyrics" placeholder="Enter lyrics">가사 입력 전</textarea>
+        <textarea placeholder=""></textarea>
         <textarea aria-label="Styles">다른 곡의 스타일</textarea>
         <input placeholder="Song Title (Optional)">
-        <button aria-label="Create song" onclick="create()">Create</button>
+        <button aria-label="Create song" onclick="create()">만들기</button>
         <script>
             var options = ${JSON.stringify(options)};
             window.steps = [];
@@ -33,21 +32,17 @@ function fixture(options = {}) {
                     + '<div data-testid="clip-row" data-clip-status="complete" role="group" aria-label="' + title + '">'
                     + '<a href="/song/' + id + '">' + title + '</a><button aria-label="More options">More</button></div></div>';
             }
-            function workspace(name) {
-                window.steps.push('workspace:' + name);
-                document.querySelector('#directory').hidden = true;
-                document.querySelector('#heading').textContent = name;
-                document.querySelector('#save').textContent = options.breakDestination && name === 'My Workspace' ? '커버곡' : name;
-                document.querySelector('#rows').innerHTML = name === '커버곡'
+            function filterSongs(coverOnly) {
+                window.steps.push(coverOnly ? 'collection:커버곡' : 'all-songs');
+                document.querySelector('#all-songs').hidden = !coverOnly && !options.breakView;
+                document.querySelector('#rows').innerHTML = coverOnly
                     ? row('similar-id', '뉴스래퍼*커버곡*', true)
                         + (options.missing ? '' : row('source-id', '뉴스래퍼커버곡', true))
                         + (options.duplicate ? row('duplicate-id', '뉴스래퍼커버곡', true) : '')
                     : row('destination-existing', '이미 내 Workspace에 있던 곡');
-                if (name === 'My Workspace') {
+                if (!coverOnly) {
                     if (options.breakStyle) document.querySelector('[aria-label="Styles"]').value = '다른 스타일';
-                    if (options.breakLyrics) document.querySelector('[aria-label="Lyrics"]').value = '원곡의 가사';
                     if (options.breakCover) document.querySelector('#audio').innerHTML = '';
-                    if (options.breakTitle) document.querySelector('input').value = '뉴스래퍼커버곡';
                 }
             }
             function drag(event) {
@@ -69,6 +64,10 @@ function fixture(options = {}) {
                 document.querySelector('input').value = '뉴스래퍼커버곡';
             }
             document.querySelector('[aria-label="Lyrics"]').addEventListener('input', () => window.steps.push('lyrics'));
+            document.querySelector('input').addEventListener('blur', () => {
+                if (options.breakTitle) document.querySelector('input').value = '뉴스래퍼커버곡';
+                if (options.breakLyrics) document.querySelector('[aria-label="Lyrics"]').value = '원곡의 가사';
+            });
             function create() {
                 window.created++;
                 window.steps.push('create');
@@ -80,12 +79,17 @@ function fixture(options = {}) {
 }
 
 (async () => {
-    const browser = await chromium.launch({ headless: true });
+    const visible = process.argv.includes('--visible');
+    const browser = await chromium.launch({ headless: !visible, slowMo: visible ? 500 : 0 });
     try {
         const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
         page.on('pageerror', error => { throw error; });
         await page.route('https://cover.test/**', route => route.fulfill({ status: 204 }));
         await page.setContent(fixture());
+        if (visible) {
+            await page.bringToFront();
+            await page.waitForTimeout(5000);
+        }
         const source = await suno.prepareSunoCover(page, event, article, 1500);
         assert.equal(source.id, 'source-id');
         assert.equal(source.style, '원곡 스타일을 그대로 유지');
@@ -93,18 +97,22 @@ function fixture(options = {}) {
         assert.deepEqual([...existing], ['destination-existing']);
         await suno.clickSunoCreateButton(page, () => suno.assertSunoCoverReady(page, source, article.summary, article.title, 300));
         const steps = await page.evaluate(() => window.steps);
-        assert.equal(steps[0], 'workspace:커버곡');
-        assert.equal(steps[1], 'cover:source-id');
-        assert.ok(steps.indexOf('lyrics') > steps.indexOf('cover:source-id'));
-        assert.ok(steps.indexOf('workspace:My Workspace') > steps.indexOf('lyrics'));
+        assert.deepEqual(steps.slice(0, 4), ['my-songs', 'collection:커버곡', 'cover:source-id', 'all-songs']);
+        assert.ok(steps.indexOf('lyrics') > steps.indexOf('all-songs'));
         assert.equal(steps.at(-1), 'create');
         assert.equal((await suno.findNewSunoTrack(page, existing)).id, 'new-cover');
-        console.log('PASS: exact source, drag, lyrics, original style, destination, new track');
+        console.log('PASS: My Songs, collection, exact source, drag, all songs, original style, Create');
+
+        if (visible) {
+            await page.getByRole('link', { name: article.title, exact: true }).highlight();
+            await page.waitForTimeout(60000);
+            return;
+        }
 
         for (const [option, message] of [
             ['missing', /하나로 특정/],
             ['duplicate', /하나로 특정/],
-            ['breakDestination', /저장 위치 확인 실패/],
+            ['breakView', /Timeout/],
             ['breakStyle', /원곡 스타일/],
             ['breakLyrics', /가사가 요청한 요약문과 다릅니다/],
             ['breakTitle', /새 곡 제목/],
@@ -118,12 +126,12 @@ function fixture(options = {}) {
 
         await page.setContent(fixture());
         const prepared = await suno.prepareSunoCover(page, event, article, 1500);
-        await page.locator('#save').evaluate(e => { e.textContent = '커버곡'; });
+        await page.locator('#all-songs').evaluate(e => { e.hidden = false; });
         await assert.rejects(suno.clickSunoCreateButton(page, () => suno.assertSunoCoverReady(
             page, prepared, article.summary, article.title, 300
         )));
         assert.equal(await page.evaluate(() => window.created), 0);
-        console.log('PASS: rechecks destination immediately before clicking Create');
+        console.log('PASS: rechecks all-songs view immediately before clicking Create');
     } finally {
         await browser.close();
     }

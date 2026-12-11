@@ -35,6 +35,15 @@
     ],
     "win": {
       "target": "nsis",
+      "files": [
+        "package.json",
+        "dist/**/*",
+        "electron/**/*.cjs",
+        "!node_modules/ffprobe-static/bin/darwin/**/*",
+        "!node_modules/ffprobe-static/bin/linux/**/*",
+        "!node_modules/ffprobe-static/bin/win32/ia32/**/*",
+        "!electron/outputs/**/*"
+      ],
       "artifactName": "${productName}-${version}-windows-${arch}.${ext}"
     },
     "mac": {

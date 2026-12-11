@@ -59,7 +59,7 @@ export default function PromptSettingsModal({ isOpen, onClose }: PromptSettingsM
                 <div className="flex-1 overflow-y-auto p-6 space-y-6">
                     <div className="space-y-2">
                         <p className="text-sm font-bold text-slate-300">Suno 커버곡 스타일</p>
-                        <p className="text-xs text-slate-500">커버곡 Workspace의 ‘뉴스래퍼커버곡’ 스타일을 그대로 유지하고 가사를 교체합니다. 새 곡은 내 Workspace에 저장합니다.</p>
+                        <p className="text-xs text-slate-500">내 곡의 커버곡 목록에서 ‘뉴스래퍼커버곡’ 스타일을 유지하고 가사를 교체합니다. 생성된 곡은 MP3로 다운로드합니다.</p>
                     </div>
                     <div className="space-y-2">
                         <label className="text-sm font-bold text-slate-300">행정/구청 기사 프롬프트</label>
