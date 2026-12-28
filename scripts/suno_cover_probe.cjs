@@ -85,6 +85,12 @@ function fixture(options = {}) {
         const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
         page.on('pageerror', error => { throw error; });
         await page.route('https://cover.test/**', route => route.fulfill({ status: 204 }));
+        await page.setContent(fixture().replace('<button onclick="window.steps.push(\'my-songs\'); document.querySelector(\'#directory\').hidden=false">내 곡</button>', '').replace('id="directory" hidden', 'id="directory"'));
+        await suno.selectSunoCoverCollection(page, 500);
+        assert.equal(await page.locator('#all-songs').isVisible(), true);
+        assert.deepEqual(await page.evaluate(() => window.steps), ['collection:커버곡']);
+        console.log('PASS: visible cover collection without My Songs control');
+
         await page.setContent(fixture());
         if (visible) {
             await page.bringToFront();

@@ -504,10 +504,12 @@ function sunoViewAllSongsButton(page) {
 }
 
 async function selectSunoCoverCollection(page, timeout) {
+    const collection = page.getByRole('button', { name: '커버곡', exact: true });
     const mySongs = page.getByRole('button', { name: /^(내 곡|My Songs)$/i })
         .or(page.getByRole('tab', { name: /^(내 곡|My Songs)$/i }));
-    await mySongs.click({ timeout });
-    const collection = page.getByRole('button', { name: '커버곡', exact: true });
+    if (!(await collection.isVisible().catch(() => false))) {
+        await mySongs.click({ timeout });
+    }
     if (await collection.getAttribute('aria-pressed', { timeout }) !== 'true') {
         await collection.click({ timeout });
     }
@@ -641,7 +643,7 @@ async function snapshotSunoTrackIds(page) {
     return ids;
 }
 
-async function findNewSunoTrack(page, existingTrackIds) {
+async function findNewSunoTrack(page, existingTrackIds, requireStatus = false) {
     const menuButtons = page.locator('button[aria-label="More options"]');
     const count = await menuButtons.count();
     for (let i = 0; i < count; i++) {
@@ -649,6 +651,9 @@ async function findNewSunoTrack(page, existingTrackIds) {
         if (!(await menuButton.isVisible().catch(() => false))) continue;
         const identity = await getSunoTrackIdentity(menuButton).catch(() => null);
         if (identity?.id && !existingTrackIds.has(identity.id)) {
+            const status = await menuButton.evaluate(button =>
+                button.closest('[data-clip-status]')?.getAttribute('data-clip-status'));
+            if (status ? status !== 'complete' : requireStatus) continue;
             return { ...identity, menuButton };
         }
     }
@@ -787,7 +792,7 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
             const coverSource = await prepareSunoCover(page, event, articleData);
     
         
-            event.sender.send('suno-status', '노래 생성을 시작합니다! (약 2분 소요)');
+            event.sender.send('suno-status', '노래 생성을 시작합니다!');
 
             // Capture the current cards before generation. The first card in the
             // list is not necessarily the result of this request.
@@ -800,21 +805,16 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
         
             // Wait for generation and download    
             // We look for the newly created track. Usually it's at the top of the list.    
-            event.sender.send('suno-status', '곡 생성 완료 대기 중... (취소하지 마세요)');    
-        
-            // Wait for the track to be ready (loader disappears or play button appears)    
-            // This is a bit tricky, so we'll wait for a reasonable amount of time or look for the first menu button    
-            await page.waitForTimeout(60000); // Wait at least 1 minute for generation to start showing progress    
-                
-            // Loop to find and click download when ready
+            event.sender.send('suno-status', '새 곡의 생성 상태를 확인합니다.');
             const startTime = Date.now();
-            const timeout = 300000; // 5 minutes max
+            const timeout = 360000; // Preserve the previous total wait budget.
             let downloadWasTriggered = false;
         
             while (Date.now() - startTime < timeout) {    
                 try {    
                     // Select only a card that appeared after this request.
-                    const newTrack = await findNewSunoTrack(page, existingTrackIds);
+                    // Older layouts without clip status still get the original one-minute grace period.
+                    const newTrack = await findNewSunoTrack(page, existingTrackIds, Date.now() - startTime < 60000);
                     const menuButton = newTrack?.menuButton;
                         
                     if (menuButton && await menuButton.isVisible()) {
@@ -866,7 +866,8 @@ function registerSunoIpc({ ipcMain, app, isDev }) {
                         };
                     }
                 }
-                await page.waitForTimeout(10000); // Poll every 10 seconds    
+                await page.waitForTimeout(2000);
+
                 event.sender.send('suno-status', `곡 생성 확인 중... (${Math.floor((Date.now() - startTime)/1000)}초 경과)`);    
             }    
         
@@ -890,6 +891,7 @@ module.exports = {
         ensureSunoAdvancedMode,
         ensureSunoWriteLyricsMode,
         replaceInputText,
+        selectSunoCoverCollection,
         attachSunoCoverSource,
         assertSunoCoverReady,
         prepareSunoCover,
